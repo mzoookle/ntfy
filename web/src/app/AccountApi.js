@@ -452,6 +452,13 @@ class AccountApi {
   async sync() {
     try {
       if (!session.token()) {
+        // Proxy sessions have no ntfy token. Only merge the configured topics.
+        // A full remote sync here would delete browser-only subscriptions.
+        if (config.enable_auto_subscribe) {
+          const response = await fetchOrThrow(accountUrl(config.base_url), { cache: "no-store" });
+          const account = await response.json();
+          await subscriptionManager.ensureAutoSubscriptions(account.auto_subscribe);
+        }
         return null;
       }
       console.log(`[AccountApi] Syncing account`);
@@ -477,12 +484,14 @@ class AccountApi {
         }
       }
       if (account.subscriptions) {
-        await subscriptionManager.syncFromRemote(account.subscriptions, account.reservations);
+        await subscriptionManager.syncFromRemote(account.subscriptions, account.reservations, account.auto_subscribe);
+      } else {
+        await subscriptionManager.ensureAutoSubscriptions(account.auto_subscribe);
       }
       return account;
     } catch (e) {
       console.log(`[AccountApi] Error fetching account`, e);
-      if (e instanceof UnauthorizedError) {
+      if (e instanceof UnauthorizedError && session.token()) {
         await session.resetAndRedirect(routes.login);
       }
       return undefined;

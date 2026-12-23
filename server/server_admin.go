@@ -268,9 +268,9 @@ func (s *Server) handleAccessAllow(w http.ResponseWriter, r *http.Request, v *vi
 		return err
 	}
 	u, err := s.userManager.User(req.Username)
-	if err != nil {
+	if err != nil && !(s.config.AuthHeaderUser != "" && errors.Is(err, user.ErrUserNotFound)) {
 		return mapUserErrorToHTTP(err)
-	} else if u.IsAdmin() {
+	} else if u != nil && u.IsAdmin() {
 		return errHTTPBadRequestAccessAdminUser
 	}
 	permission, err := user.ParsePermission(req.Permission)

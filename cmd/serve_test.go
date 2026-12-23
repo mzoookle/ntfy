@@ -871,3 +871,24 @@ func TestServe_CacheBatchSizeEnvVars(t *testing.T) {
 		})
 	}
 }
+
+func TestProxySettingsAndAutoSubscribe(t *testing.T) {
+	m, err := parseHeaderMappings([]string{" ntfy : admin ", "staff:user"})
+	require.NoError(t, err)
+	require.Equal(t, user.RoleAdmin, m["ntfy"])
+	for _, invalid := range [][]string{{"ntfy"}, {"ntfy:owner"}, {"ntfy:user", "ntfy:admin"}} {
+		_, err = parseHeaderMappings(invalid)
+		require.Error(t, err)
+	}
+	_, err = parseAccessWithProxy(nil, []string{"alice:alerts:read-only"}, true)
+	require.NoError(t, err)
+	_, err = parseAccess(nil, []string{"alice:alerts:read-only"})
+	require.Error(t, err)
+	topics, err := parseAutoSubscribe([]string{"alerts, announcements", "alerts", "comments-requests"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"alerts", "announcements", "comments-requests"}, topics)
+	for _, invalid := range []string{"*", "app", "a/b"} {
+		_, err = parseAutoSubscribe([]string{invalid}, []string{"app"})
+		require.Error(t, err)
+	}
+}

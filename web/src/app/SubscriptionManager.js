@@ -106,7 +106,11 @@ export class SubscriptionManager {
     return subscription;
   }
 
-  async syncFromRemote(remoteSubscriptions, remoteReservations) {
+  async ensureAutoSubscriptions(topics = []) {
+    return Promise.all(topics.map((topic) => this.upsert(config.base_url, topic)));
+  }
+
+  async syncFromRemote(remoteSubscriptions, remoteReservations, autoSubscribe = []) {
     console.log(`[SubscriptionManager] Syncing subscriptions from remote`, remoteSubscriptions);
 
     // Add remote subscriptions
@@ -124,6 +128,9 @@ export class SubscriptionManager {
         return local.id;
       }),
     );
+
+    const defaults = await this.ensureAutoSubscriptions(autoSubscribe);
+    remoteIds.push(...defaults.map((subscription) => subscription.id));
 
     // Remove local subscriptions that do not exist remotely
     const localSubscriptions = await this.db.subscriptions.toArray();

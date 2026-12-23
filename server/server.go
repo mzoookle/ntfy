@@ -328,6 +328,7 @@ func New(conf *Config) (*Server, error) {
 			ProvisionEnabled:          true, // Enable provisioning of users and access
 			Users:                     conf.AuthUsers,
 			Access:                    conf.AuthAccess,
+			AccessAllowUnknownUsers:   conf.AuthHeaderUser != "" && conf.BehindProxy && len(conf.ProxyTrustedPrefixes) > 0,
 			Tokens:                    conf.AuthTokens,
 			BcryptCost:                conf.AuthBcryptCost,
 			QueueWriterInterval:       conf.AuthStatsQueueWriterInterval,

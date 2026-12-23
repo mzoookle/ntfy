@@ -348,3 +348,16 @@ describe("SubscriptionManager deleted notifications", () => {
     expect(await visibleIds(manager)).toEqual(["m1"]);
   });
 });
+
+describe("configured web subscriptions", () => {
+  it("adds defaults once and preserves mute and display name through sync", async () => {
+    const db = fakeDb();
+    const manager = new SubscriptionManager(db);
+    await manager.upsert(config.base_url, "alerts", { displayName: "My alerts" });
+    await manager.setMutedUntil(`${config.base_url}/alerts`, 123);
+    await manager.ensureAutoSubscriptions(["alerts", "announcements"]);
+    await manager.syncFromRemote([], [], ["alerts", "announcements"]);
+    expect(db.rows.size).toBe(2);
+    expect([...db.rows.values()].find((s) => s.topic === "alerts")).toMatchObject({ displayName: "My alerts", mutedUntil: 123 });
+  });
+});

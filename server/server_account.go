@@ -108,6 +108,11 @@ func (s *Server) handleAccountGet(w http.ResponseWriter, r *http.Request, v *vis
 	u := v.User()
 	if u != nil {
 		response.Username = u.Name
+		for _, topic := range s.config.AutoSubscribe {
+			if s.userManager.Authorize(u, topic, user.PermissionRead) == nil {
+				response.AutoSubscribe = append(response.AutoSubscribe, topic)
+			}
+		}
 		response.Role = string(u.Role)
 		response.SyncTopic = u.SyncTopic
 		response.Provisioned = u.Provisioned

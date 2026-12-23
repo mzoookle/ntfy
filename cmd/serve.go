@@ -67,6 +67,10 @@ var flagsServe = append(
 	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-users", Aliases: []string{"auth_users"}, EnvVars: []string{"NTFY_AUTH_USERS"}, Usage: "pre-provisioned declarative users"}),
 	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-access", Aliases: []string{"auth_access"}, EnvVars: []string{"NTFY_AUTH_ACCESS"}, Usage: "pre-provisioned declarative access control entries"}),
 	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-tokens", Aliases: []string{"auth_tokens"}, EnvVars: []string{"NTFY_AUTH_TOKENS"}, Usage: "pre-provisioned declarative access tokens"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-header-user", Aliases: []string{"auth_header_user"}, EnvVars: []string{"NTFY_AUTH_HEADER_USER"}, Usage: "trusted proxy username header"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-header-role", Aliases: []string{"auth_header_role"}, EnvVars: []string{"NTFY_AUTH_HEADER_ROLE"}, Usage: "trusted proxy group header"}),
+	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-header-mappings", Aliases: []string{"auth_header_mappings"}, EnvVars: []string{"NTFY_AUTH_HEADER_MAPPINGS"}, Usage: "proxy group:role mappings"}),
+	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auto-subscribe", Aliases: []string{"auto_subscribe"}, EnvVars: []string{"NTFY_AUTO_SUBSCRIBE"}, Usage: "local topics added on web/PWA startup for authenticated accounts"}),
 	altsrc.NewBoolFlag(&cli.BoolFlag{Name: "auth-access-cache", Aliases: []string{"auth_access_cache"}, EnvVars: []string{"NTFY_AUTH_ACCESS_CACHE"}, Value: user.DefaultAccessCacheEnabled, Usage: "enables the in-memory ACL cache (high-volume servers only)"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "attachment-cache-dir", Aliases: []string{"attachment_cache_dir"}, EnvVars: []string{"NTFY_ATTACHMENT_CACHE_DIR"}, Usage: "cache directory for attached files, or S3 URL (s3://ACCESS_KEY:SECRET_KEY@BUCKET[/PREFIX]?region=REGION[&endpoint=ENDPOINT])"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "attachment-total-size-limit", Aliases: []string{"attachment_total_size_limit", "A"}, EnvVars: []string{"NTFY_ATTACHMENT_TOTAL_SIZE_LIMIT"}, Value: util.FormatSize(server.DefaultAttachmentTotalSizeLimit), Usage: "limit of the on-disk attachment cache"}),
@@ -498,7 +502,22 @@ func execServe(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	authAccess, err := parseAccess(authUsers, authAccessRaw)
+	headerUser := strings.TrimSpace(c.String("auth-header-user"))
+	headerRole := strings.TrimSpace(c.String("auth-header-role"))
+	mappings, err := parseHeaderMappings(c.StringSlice("auth-header-mappings"))
+	if err != nil {
+		return err
+	}
+	if headerUser != "" && (!behindProxy || len(proxyTrustedHosts) == 0 || (authFile == "" && databaseURL == "")) {
+		return errors.New("auth-header-user requires behind-proxy, proxy-trusted-hosts and an auth-file or database-url")
+	}
+	if headerRole != "" && (headerUser == "" || strings.EqualFold(headerUser, headerRole)) {
+		return errors.New("auth-header-role requires a distinct auth-header-user")
+	}
+	if len(mappings) > 0 && headerRole == "" {
+		return errors.New("auth-header-mappings requires auth-header-role")
+	}
+	authAccess, err := parseAccessWithProxy(authUsers, authAccessRaw, headerUser != "")
 	if err != nil {
 		return err
 	}
@@ -577,6 +596,13 @@ func execServe(c *cli.Context) error {
 	conf.AuthDefault = authDefault
 	conf.AuthUsers = authUsers
 	conf.AuthAccess = authAccess
+	conf.AuthHeaderUser = headerUser
+	conf.AuthHeaderRole = headerRole
+	conf.AuthHeaderMappings = mappings
+	conf.AutoSubscribe, err = parseAutoSubscribe(c.StringSlice("auto-subscribe"), disallowedTopics)
+	if err != nil {
+		return err
+	}
 	conf.AuthTokens = authTokens
 	conf.AuthAccessCacheEnabled = authAccessCacheEnabled
 	conf.AttachmentCacheDir = attachmentCacheDir
@@ -747,6 +773,10 @@ func parseUsers(usersRaw []string) ([]*user.User, error) {
 }
 
 func parseAccess(users []*user.User, accessRaw []string) (map[string][]*user.Grant, error) {
+	return parseAccessWithProxy(users, accessRaw, false)
+}
+
+func parseAccessWithProxy(users []*user.User, accessRaw []string, proxy bool) (map[string][]*user.Grant, error) {
 	access := make(map[string][]*user.Grant)
 	for _, accessLine := range accessRaw {
 		parts := strings.Split(accessLine, ":")
@@ -761,11 +791,11 @@ func parseAccess(users []*user.User, accessRaw []string) (map[string][]*user.Gra
 			return u.Name == username
 		})
 		if username != user.Everyone {
-			if !exists {
+			if !exists && !proxy {
 				return nil, fmt.Errorf("invalid auth-access: %s, user %s is not provisioned", accessLine, username)
 			} else if !user.AllowedUsername(username) {
 				return nil, fmt.Errorf("invalid auth-access: %s, username %s invalid", accessLine, username)
-			} else if u.Role != user.RoleUser {
+			} else if exists && u.Role != user.RoleUser {
 				return nil, fmt.Errorf("invalid auth-access: %s, user %s is not a regular user, only regular users can have ACL entries", accessLine, username)
 			}
 		}
@@ -874,4 +904,40 @@ func parseListenHTTP(raw string) ([]string, error) {
 		addrs = append(addrs, addr)
 	}
 	return addrs, nil
+}
+
+func parseHeaderMappings(raw []string) (map[string]user.Role, error) {
+	mappings := make(map[string]user.Role)
+	for _, entry := range raw {
+		key, value, ok := strings.Cut(entry, ":")
+		key = strings.TrimSpace(key)
+		role := user.Role(strings.TrimSpace(value))
+		if !ok || key == "" || !user.AllowedRole(role) {
+			return nil, fmt.Errorf("invalid auth-header-mappings entry %q, expected group:admin or group:user", entry)
+		}
+		if _, found := mappings[key]; found {
+			return nil, fmt.Errorf("duplicate auth-header-mappings group %q", key)
+		}
+		mappings[key] = role
+	}
+	return mappings, nil
+}
+
+func parseAutoSubscribe(raw, disallowed []string) ([]string, error) {
+	var topics []string
+	for _, entry := range raw {
+		for _, item := range strings.Split(entry, ",") {
+			name := strings.TrimSpace(item)
+			if name == "" {
+				continue
+			}
+			if !user.AllowedTopic(name) || util.Contains(disallowed, name) {
+				return nil, fmt.Errorf("invalid or disallowed auto-subscribe topic %q", name)
+			}
+			if !util.Contains(topics, name) {
+				topics = append(topics, name)
+			}
+		}
+	}
+	return topics, nil
 }
