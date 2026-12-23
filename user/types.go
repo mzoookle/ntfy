@@ -320,6 +320,7 @@ type Config struct {
 	DefaultAccess                Permission             // Default permission if no ACL matches
 	ProvisionEnabled             bool                   // Hack: Enable auto-provisioning of users and access grants, disabled for "ntfy user" commands
 	Users                        []*User                // Predefined users to create on startup
+	AccessAllowUnknownUsers      bool                   // Permit ACL placeholders for proxy-authenticated users
 	Access                       map[string][]*Grant    // Predefined access grants to create on startup (username -> []*Grant)
 	Tokens                       map[string][]*Token    // Predefined users to create on startup (username -> []*Token)
 	QueueWriterInterval          time.Duration          // Interval for the async queue writer to flush stats and token updates to the database

@@ -403,6 +403,7 @@ type apiAccountBilling struct {
 }
 
 type apiAccountResponse struct {
+	AutoSubscribe []string                   `json:"auto_subscribe,omitempty"`
 	Username      string                     `json:"username"`
 	Role          string                     `json:"role,omitempty"`
 	SyncTopic     string                     `json:"sync_topic,omitempty"`
@@ -428,6 +429,7 @@ type apiAccountReservationRequest struct {
 }
 
 type apiConfigResponse struct {
+	EnableAutoSubscribe bool     `json:"enable_auto_subscribe,omitempty"`
 	BaseURL             string   `json:"base_url"`
 	AppRoot             string   `json:"app_root"`
 	EnableLogin         bool     `json:"enable_login"`

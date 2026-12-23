@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -14,8 +15,7 @@ import (
 // if it is set.
 //
 //   - If auth-file is not configured, immediately return an IP-based visitor
-//   - If the header is not set or not supported (anything non-Basic and non-Bearer),
-//     an IP-based visitor is returned
+//   - Without Basic/Bearer credentials, try configured trusted proxy headers, then anonymous access
 //   - If the header is set, authenticate will be called to check the username/password (Basic auth),
 //     or the token (Bearer auth), and read the user from the database
 //
@@ -35,6 +35,14 @@ func (s *Server) maybeAuthenticate(r *http.Request) (*http.Request, *visitor, er
 	if err != nil {
 		return r, vip, err
 	} else if !supportedAuthHeader(header) {
+		u, err := s.authenticateHeaderUser(r)
+		if err != nil {
+			logr(r).Err(err).Debug("Header-based authentication failed")
+			return r, vip, errHTTPUnauthorized
+		}
+		if u != nil {
+			return r, s.visitor(ip, u), nil
+		}
 		return r, vip, nil
 	}
 	// If we're trying to auth, check the rate limiter first
@@ -107,4 +115,53 @@ func (s *Server) authenticateBearerAuth(r *http.Request, token string) (*user.Us
 		LastOrigin: ip,
 	})
 	return u, nil
+}
+
+// authenticateHeaderUser trusts only the direct peer, never an address taken from X-Forwarded-For.
+func (s *Server) authenticateHeaderUser(r *http.Request) (*user.User, error) {
+	c := s.config
+	if !c.BehindProxy || c.AuthHeaderUser == "" {
+		return nil, nil
+	}
+	values := r.Header.Values(c.AuthHeaderUser)
+	if len(values) == 0 {
+		return nil, nil
+	}
+	name := strings.TrimSpace(values[0])
+	if len(values) != 1 || !user.AllowedUsername(name) {
+		return nil, user.ErrUnauthenticated
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return nil, user.ErrUnauthenticated
+	}
+	for _, prefix := range c.ProxyTrustedPrefixes {
+		if prefix.Contains(peer.Addr().Unmap()) {
+			// User returns a fresh database record with ID, preferences and billing.
+			// The mapped role is request-local, including after group removal.
+			u, err := s.userManager.User(name)
+			if err != nil {
+				return nil, err
+			}
+			if u.Deleted {
+				return nil, user.ErrUnauthenticated
+			}
+			u.Role = s.headerUserRole(r)
+			return u, nil
+		}
+	}
+	return nil, user.ErrUnauthenticated
+}
+
+func (s *Server) headerUserRole(r *http.Request) user.Role {
+	if s.config.AuthHeaderRole != "" {
+		for _, value := range r.Header.Values(s.config.AuthHeaderRole) {
+			for _, group := range strings.Split(value, ",") {
+				if s.config.AuthHeaderMappings[strings.TrimSpace(group)] == user.RoleAdmin {
+					return user.RoleAdmin
+				}
+			}
+		}
+	}
+	return user.RoleUser
 }

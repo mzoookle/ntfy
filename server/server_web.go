@@ -84,6 +84,7 @@ func newConfigResponse(conf *Config) *apiConfigResponse {
 	return &apiConfigResponse{
 		BaseURL:             "", // Will translate to window.location.origin
 		AppRoot:             conf.WebRoot,
+		EnableAutoSubscribe: len(conf.AutoSubscribe) > 0,
 		EnableLogin:         conf.EnableLogin,
 		RequireLogin:        conf.RequireLogin,
 		EnableSignup:        conf.EnableSignup,

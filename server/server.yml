@@ -231,6 +231,25 @@
 # behind-proxy: false
 # proxy-forwarded-header: "X-Forwarded-For"
 # proxy-trusted-hosts:
+#
+# Trusted header authentication (adapted from knom/ntfy PR #1971).
+# Require behind-proxy, a user database and proxy-trusted-hosts restricted to
+# the direct proxy peer(s). Strip and replace BOTH incoming identity headers.
+# Basic/Bearer credentials take precedence. Usernames must already exist or
+# be named in auth-access, which creates a password-disabled regular user.
+# Group mappings affect proxy requests only. Unmapped users get the user role.
+# auth-header-user: X-Forwarded-User         # NTFY_AUTH_HEADER_USER
+# auth-header-role: X-Forwarded-Groups     # NTFY_AUTH_HEADER_ROLE
+# auth-header-mappings:                    # NTFY_AUTH_HEADER_MAPPINGS=ntfy:admin
+#   - "ntfy:admin"
+#
+# Optional web/PWA topics, merged at startup and account sync for signed-in
+# users with read access. Removing a name does not unsubscribe existing browsers.
+# NTFY_AUTO_SUBSCRIBE=announcements,alerts,comments-requests
+# auto-subscribe:
+#   - announcements
+#   - alerts
+#   - comments-requests
 
 # If enabled, clients can attach files to notifications as attachments. Minimum settings to enable attachments
 # are "attachment-cache-dir" and "base-url".

@@ -159,6 +159,10 @@ type Config struct {
 	AuthStartupQueries                   string
 	AuthDefault                          user.Permission
 	AuthUsers                            []*user.User
+	AuthHeaderUser                       string
+	AuthHeaderRole                       string
+	AuthHeaderMappings                   map[string]user.Role
+	AutoSubscribe                        []string
 	AuthAccess                           map[string][]*user.Grant
 	AuthTokens                           map[string][]*user.Token
 	AuthBcryptCost                       int

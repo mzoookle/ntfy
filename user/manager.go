@@ -713,6 +713,20 @@ func (a *Manager) allowAccessTx(tx *sql.Tx, username string, topicPattern string
 	} else if !AllowedTopicPattern(topicPattern) {
 		return ErrInvalidArgument
 	}
+	if username != Everyone && a.config.AccessAllowUnknownUsers {
+		u, err := a.userTx(tx, username)
+		if errors.Is(err, ErrUserNotFound) {
+			// Keep the ID and preferences stable across restarts. Only the grant
+			// is provisioned. "!" cannot match any bcrypt password.
+			if err := a.addUserTx(tx, username, "!", RoleUser, false, time.Time{}); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else if u.Deleted || !u.IsUser() {
+			return ErrInvalidArgument
+		}
+	}
 	_, err := tx.Exec(a.queries.upsertUserAccess, username, toSQLWildcard(topicPattern), permission.IsRead(), permission.IsWrite(), "", "", provisioned)
 	return err
 }
@@ -1868,6 +1882,13 @@ func (a *Manager) maybeProvisionUsers(tx *sql.Tx, provisionUsernames []string, e
 		if user.Name == Everyone {
 			continue
 		} else if user.Provisioned && !util.Contains(provisionUsernames, user.Name) {
+			// Retain password-disabled ACL placeholders created by PR #1971.
+			if a.config.AccessAllowUnknownUsers && user.Hash == "!" && len(a.config.Access[user.Name]) > 0 {
+				if err := a.changeProvisionedTx(tx, user.Name, false); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := a.removeUserTx(tx, user.Name); err != nil {
 				return fmt.Errorf("failed to remove provisioned user %s: %v", user.Name, err)
 			}
@@ -1920,7 +1941,7 @@ func (a *Manager) maybeProvisionGrants(tx *sql.Tx) error {
 		user, exists := util.Find(a.config.Users, func(u *User) bool {
 			return u.Name == username
 		})
-		if !exists && username != Everyone {
+		if !exists && username != Everyone && !a.config.AccessAllowUnknownUsers {
 			return fmt.Errorf("user %s is not a provisioned user, refusing to add ACL entry", username)
 		} else if user != nil && user.Role == RoleAdmin {
 			return fmt.Errorf("adding access control entries is not allowed for admin roles for user %s", username)
